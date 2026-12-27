@@ -9,6 +9,7 @@ const PermanentVisitor = require("../model/permanentVisitorModel");
 const OrganizationVisitHistory = require("../model/organizationVisitHistoryModel");
 const { checkValidGuard } = require("../middleware/checkValidGuard");
 const { validateAadhaarNumber } = require("../services/isValidAadhaarNumber");
+const {visitorLookup,protectTemporaryVisitor} = require("../services/identity");
 
 
 // COMMON ERROR HELPER
@@ -160,14 +161,13 @@ async function getAuthorizedOrganizationId(organizationCode, guardId) {
 // COMMON HISTORY PROJECTION
 function historyProjection(query) {
     return query.select(
-        "organizationId _id visitDate name email phoneNumber address age gender activity createdAt +identityNumber"
+        "organizationId _id visitDate name email phoneNumber address age gender activity createdAt "
     ).lean();
 }
 
-// FIND TODAY'S TEMPORARY VISITOR DOCUMENT
 async function findTodayTemporaryHistory(
     organizationId,
-    identityNumber,
+    identityLookup,
     visitDate,
     session
 ) {
@@ -175,16 +175,17 @@ async function findTodayTemporaryHistory(
         OrganizationVisitHistory.findOne({
             organizationId,
             visitorId: null,
-            identityNumber,
+            identityLookup,
             visitDate
-        }).sort({ createdAt: -1, _id: -1 }).session(session));
+        }).sort({ createdAt: -1, _id: -1 }).session(session)
+    );
 }
 
 
 // FIND THE LATEST TEMPORARY VISITOR DOCUMENT
 async function findLatestTemporaryHistory(
     organizationId,
-    identityNumber,
+    identityLookup,
     visitDate,
     session
 ) {
@@ -192,7 +193,7 @@ async function findLatestTemporaryHistory(
         OrganizationVisitHistory.findOne({
             organizationId,
             visitorId: null,
-            identityNumber,
+            identityLookup,
             visitDate: { $lt: visitDate }
         })
         .sort({
@@ -227,15 +228,14 @@ function lastActivityFilter(historyId, activityId) {
 }
 
 // GET VISITOR DETAILS FROM AN EXISTING HISTORY
-function getVisitorSnapshotFromHistory(history, identityNumber) {
+function getVisitorSnapshotFromHistory(history) {
     return {
         name: history.name,
         email: history.email ?? null,
         phoneNumber: history.phoneNumber,
         address: history.address,
         age: history.age,
-        gender: history.gender,
-        identityNumber: history.identityNumber || identityNumber
+        gender: history.gender
     };
 }
 
@@ -262,6 +262,12 @@ async function createTemporaryDailyHistory({
     session
 }) {
 
+    // Generate encrypted Aadhaar and lookup
+    const {
+        identityLookup,
+        identityCiphertext
+    } = protectTemporaryVisitor(identityNumber);
+
     const history = new OrganizationVisitHistory({
         organizationId,
         visitorId: null,
@@ -272,7 +278,10 @@ async function createTemporaryDailyHistory({
         address: details.address,
         age: details.age,
         gender: details.gender,
-        identityNumber,
+
+        identityLookup,
+        identityCiphertext,
+
         activity: [activity]
     });
 
@@ -283,7 +292,7 @@ async function createTemporaryDailyHistory({
 // APPEND NEW ACTIVITY TO EXISTING DAILY DOCUMENT
 async function appendTemporaryActivity({
     history,
-    identityNumber,
+    identityLookup,
     activity,
     session
 }) {
@@ -302,7 +311,7 @@ async function appendTemporaryActivity({
             ...lastActivityFilter(history._id, last._id),
             organizationId: history.organizationId,
             visitorId: null,
-            identityNumber
+            identityLookup
         },
         {
             $push: { activity }
@@ -325,7 +334,7 @@ async function appendTemporaryActivity({
 async function closeTemporaryLastEntry({
     history,
     activity,
-    identityNumber,
+    identityLookup,
     exitTime,
     session
 }) {
@@ -333,9 +342,9 @@ async function closeTemporaryLastEntry({
     const result = await OrganizationVisitHistory.updateOne(
         {
             ...lastActivityFilter(history._id, activity._id),
-            organizationId: history.organizationId,
-            visitorId: null,
-            identityNumber,
+               organizationId: history.organizationId,
+               visitorId: null,
+               identityLookup,
             activity: {
                 $elemMatch: {
                     _id: activity._id,
@@ -367,10 +376,8 @@ function sendRouteError(res, error, logLabel) {
     // Never log request bodies or Aadhaar numbers.
     console.error(logLabel, {
     name: error.name,
-    message: error.message,
     code: error.code,
-    status: error.status,
-    stack: error.stack
+    status: error.status
 });
 
     if (error.status) {
@@ -420,6 +427,8 @@ router.route("/visitorEntry").post(checkValidGuard, async (req, res) => {
         // 2. VALIDATE AADHAAR
         const identityNumber = normalizeAadhaar(body.identityNumber);
 
+        const identityLookup = visitorLookup(identityNumber);
+
         // 3. VALIDATE VISITOR DETAILS
         const details = validateVisitorDetails(body);
 
@@ -458,7 +467,7 @@ router.route("/visitorEntry").post(checkValidGuard, async (req, res) => {
 
 
     // 6. CHECK WHETHER VISITOR IS REGISTERED
-     const registeredVisitor = await PermanentVisitor.findOne({ identityNumber }).select("_id").lean();
+     const registeredVisitor = await PermanentVisitor.findOne({identityLookup}).select("_id").lean();
 
         if (registeredVisitor) {
             return res.status(409).json({
@@ -483,22 +492,22 @@ router.route("/visitorEntry").post(checkValidGuard, async (req, res) => {
             routeResult = null;
             // FIND TODAY'S DOCUMENT FIRST
           const todayHistory = await findTodayTemporaryHistory(
-               organizationId,
-               identityNumber,
-               visitDate,
-               session
-               );
+                      organizationId,
+                      identityLookup,
+                      visitDate,
+                      session
+                    );
 
      // Only search previous days when today's document doesn't exist
              let latestHistory = todayHistory;
 
             if (!todayHistory) {
                latestHistory = await findLatestTemporaryHistory(
-                   organizationId,
-                   identityNumber,
-                   visitDate,
-                   session
-                );
+                       organizationId,
+                       identityLookup,
+                       visitDate,
+                       session
+                    );
                 }
             
             const previousActivity = getLastActivity(latestHistory);
@@ -594,12 +603,12 @@ router.route("/visitorEntry").post(checkValidGuard, async (req, res) => {
                     }
                     // UPDATE PREVIOUS ENTRY'S EXIT TIME
                     await closeTemporaryLastEntry({
-                        history: latestHistory,
-                        activity: previousActivity,
-                        identityNumber,
-                        exitTime: previousExitTime,
-                        session
-                    });
+                          history: latestHistory,
+                          activity: previousActivity,
+                          identityLookup,
+                          exitTime: previousExitTime,
+                          session
+                     });
                 }
                 // If previousExitTime is empty,
                 // the previous activity remains unchanged.
@@ -621,10 +630,10 @@ router.route("/visitorEntry").post(checkValidGuard, async (req, res) => {
                 // Preserve its profile snapshot.
                 // Append only the new activity.
                 await appendTemporaryActivity({
-                    history: todayHistory,
-                    identityNumber,
-                    activity: newActivity,
-                    session
+                      history: todayHistory,
+                      identityLookup,
+                      activity: newActivity,
+                      session
                 });
 
             } else {
@@ -690,8 +699,11 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
                 message: "Invalid guard authentication."
             });
         }
+
         // 2. VALIDATE AADHAAR
         const identityNumber = normalizeAadhaar(body.identityNumber);
+        const identityLookup = visitorLookup(identityNumber);
+
         // 3. VALIDATE CONFLICT RESOLUTION REQUEST
         const resolveExitConflict = body.resolveExitConflict ?? false;
 
@@ -743,7 +755,7 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
         const organizationId = await getAuthorizedOrganizationId( body.organizationCode, guardId );
 
         // 7. CHECK WHETHER VISITOR IS REGISTERED
-        const registeredVisitor = await PermanentVisitor.findOne({ identityNumber}).select("_id").lean();
+        const registeredVisitor = await PermanentVisitor.findOne({identityLookup}).select("_id").lean();
 
         if (registeredVisitor) {
             return res.status(409).json({
@@ -767,7 +779,7 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
             // FIND TODAY'S DOCUMENT FIRST
           const todayHistory = await findTodayTemporaryHistory(
                          organizationId,
-                         identityNumber,
+                         identityLookup,
                          visitDate,
                         session
                         );
@@ -779,7 +791,7 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
             if (!todayHistory) {
               latestHistory = await findLatestTemporaryHistory(
               organizationId,
-              identityNumber,
+              identityLookup,
               visitDate,
               session
              );
@@ -863,12 +875,12 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
 
                     // UPDATE EXISTING ENTRY'S EXIT TIME
                     await closeTemporaryLastEntry({
-                        history: todayHistory,
-                        activity: previousActivity,
-                        identityNumber,
-                        exitTime: currentTime,
-                        session
-                    });
+                            history: todayHistory,
+                            activity: previousActivity,
+                            identityLookup,
+                            exitTime: currentTime,
+                            session
+                        });
                 }
 
                 // NORMAL EXIT: ENTRY WAS ON A PREVIOUS DAY
@@ -884,14 +896,14 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
                     await closeTemporaryLastEntry({
                         history: latestHistory,
                         activity: previousActivity,
-                        identityNumber,
+                        identityLookup,
                         exitTime: currentTime,
                         session
                     });
 
                     // CREATE TODAY'S DOCUMENT USING THE
                     // PREVIOUSLY SAVED VISITOR SNAPSHOT
-                    const oldSnapshot = getVisitorSnapshotFromHistory(latestHistory,identityNumber );
+                    const oldSnapshot = getVisitorSnapshotFromHistory(latestHistory);
 
                     await createTemporaryDailyHistory({
                         organizationId,
@@ -1009,10 +1021,10 @@ router.route("/visitorExit").post(checkValidGuard, async (req, res) => {
                 // PRESERVE ITS PROFILE SNAPSHOT.
                 // APPEND ONLY THE NEW ACTIVITY.
                 await appendTemporaryActivity({
-                    history: todayHistory,
-                    identityNumber,
-                    activity: newActivity,
-                    session
+                   history: todayHistory,
+                   identityLookup,
+                   activity: newActivity,
+                   session
                 });
 
             } else {

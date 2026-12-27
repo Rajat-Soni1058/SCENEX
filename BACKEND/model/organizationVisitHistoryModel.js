@@ -35,19 +35,22 @@ const organizationVisitHistorySchema = new mongoose.Schema(
         organizationId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Organization",
-            required: true
+            required: true,
+             immutable: true
         },
 
         visitorId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "PermanentVisitor",
-            default: null
+            default: null,
+             immutable: true
         },
 
         visitDate: {
             type: String,
             required: true,
-            immutable: true
+            immutable: true,
+            match: /^\d{4}-\d{2}-\d{2}$/
         },
 
         name: {
@@ -85,11 +88,22 @@ const organizationVisitHistorySchema = new mongoose.Schema(
             trim: true
         },
 
-        identityNumber: {
+        identityCiphertext: {
             type: String,
             required: true,
-            trim: true,
-           },
+            immutable: true,
+            select: false,
+           match: /^v1\.[0-9a-f]{24}\.[0-9a-f]{24}\.[0-9a-f]{32}$/
+        },
+
+        identityLookup: {
+    type: String,
+    required: true,
+    select: false,
+    immutable: true,
+    match: /^[0-9a-f]{64}$/
+},
+
         activity: {
             type: [activitySchema],
             default: []
@@ -104,7 +118,7 @@ organizationVisitHistorySchema.index(
     {
         organizationId: 1,
         visitorId: 1,
-        visitDate: 1
+        visitDate: -1
     },
     {
         unique: true,
@@ -115,21 +129,32 @@ organizationVisitHistorySchema.index(
 );
 
 
+// Aadhaar-based history search for both visitor types
+organizationVisitHistorySchema.index(
+    {
+        organizationId: 1,
+        identityLookup: 1,
+        visitDate: -1,
+        visitorId: 1
+    },
+    {
+        name: "org_identity_day_visitor_v1",
+        unique: true
+    }
+);
+
+
 // Organization-wise date history
-organizationVisitHistorySchema.index({
-    organizationId: 1,
-    visitDate: -1
-});
-
-
-// Find temporary visitor's latest history
-organizationVisitHistorySchema.index({
-    organizationId: 1,
-    visitorId: 1,
-    identityNumber: 1,
-    createdAt: -1,
-    _id: -1
-});
+organizationVisitHistorySchema.index(
+    {
+        organizationId: 1,
+        visitDate: -1,
+        _id: -1
+    },
+    {
+        name: "org_day_cursor_v1"
+    }
+);
 
 
 const OrganizationVisitHistory = mongoose.model(

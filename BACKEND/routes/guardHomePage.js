@@ -7,13 +7,14 @@ const OrganizationSuspiciousRecord=require("../model/organizationSuspiciousRecor
 const OrganizationGuard = require("../model/organizationGuardModel");
 const OrganizationVisitHistory = require("../model/organizationVisitHistoryModel");
 const {checkValidGuard}=require("../middleware/checkValidGuard");
-
+const {openVisitor,openTemporaryVisitor} = require("../services/identity");
 
 // Route for search visitor history by date ------------->
 
 router.route("/search_history").post(checkValidGuard, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-        const { organizationCode, date } = req.body;
+        const { organizationCode, date } = req.body || {};
 
         // VALIDATE ORGANIZATION CODE
         if (typeof organizationCode !== "string" || !organizationCode.trim()) {
@@ -42,7 +43,7 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
         }
 
         // GET AUTHENTICATED GUARD ID
-        const guardId = req.gaurdID.id;
+        const guardId = req.gaurdID?.id;
 
         if (!guardId) {
             return res.status(401).json({
@@ -53,8 +54,8 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
 
         // FIND ORGANIZATION
         const organization = await Organization.findOne({
-            organizationCode: organizationCode.trim()
-        }).select("_id").lean();
+    organizationCode: organizationCode.trim().toUpperCase()
+}).select("_id").lean();
 
         if (!organization) {
             return res.status(404).json({
@@ -79,12 +80,12 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
 
         // FETCH VISITOR HISTORY
         const records = await OrganizationVisitHistory.find({
-            organizationId: organization._id,
-            visitDate: date
-        })
-        .select("-_id name email phoneNumber address age gender identityNumber visitDate activity ")
-        .sort({ createdAt: -1, _id: -1 })
-        .lean();
+                  organizationId: organization._id,
+                  visitDate: date
+          }).select(
+              "visitorId name email phoneNumber address age gender visitDate activity " +
+              "+identityCiphertext +identityLookup -_id"
+               ).sort({ createdAt: -1, _id: -1 }).lean();
 
         // CALCULATE SUMMARY
         let totalEntries = 0;
@@ -106,11 +107,32 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
             totalExits
         };
 
-        // ADD VISITOR TYPE
-        const visitorRecords = records.map(record => ({
-            ...record,
-            visitorType: record.visitorId ? "APP_VISITOR" : "NON_APP_VISITOR"
-        }));
+        // ADD VISITOR TYPE AND DECRYPT AADHAAR
+         const visitorRecords = records.map(record => {
+
+         const temporary = record.visitorId === null;
+
+        const identityNumber = temporary
+              ? openTemporaryVisitor(record)
+              : openVisitor({
+              _id: record.visitorId,
+              identityCiphertext: record.identityCiphertext,
+              identityLookup: record.identityLookup
+        });
+
+     return {
+        name: record.name,
+        email: record.email,
+        phoneNumber: record.phoneNumber,
+        address: record.address,
+        age: record.age,
+        gender: record.gender,
+        visitDate: record.visitDate,
+        activity: record.activity,
+        visitorType: temporary? "NON_APP_VISITOR": "APP_VISITOR",
+        identityNumber
+    };
+});
 
         return res.status(200).json({
         error: false,
@@ -121,7 +143,7 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Search visitor history error:", error);
+        console.error("Search visitor history error:", error.name);
 
         return res.status(500).json({
             error: true,
@@ -133,8 +155,9 @@ router.route("/search_history").post(checkValidGuard, async (req, res) => {
 //Route for fetching all suspicious visitors in an organization ---------->
 
 router.route("/suspicious_visitors").post(checkValidGuard, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-        const { organizationCode } = req.body;
+        const { organizationCode } = req.body||{};
 
         // VALIDATE ORGANIZATION CODE
         if (typeof organizationCode !== "string" || !organizationCode.trim()) {
@@ -156,8 +179,8 @@ router.route("/suspicious_visitors").post(checkValidGuard, async (req, res) => {
 
         // FIND ORGANIZATION
         const organization = await Organization.findOne({
-            organizationCode: organizationCode.trim()
-        }).select("_id").lean();
+                                   organizationCode: organizationCode.trim().toUpperCase()
+                                   }).select("_id").lean();
 
         if (!organization) {
             return res.status(404).json({
@@ -182,30 +205,43 @@ router.route("/suspicious_visitors").post(checkValidGuard, async (req, res) => {
 
         // FETCH SUSPICIOUS RECORDS WITH VISITOR AND GUARD DETAILS
         const records = await OrganizationSuspiciousRecord.find({
-            organizationId: organization._id
-        })
-        .select("visitorId guardId attemptedActivity previousActivity markedAt -_id"
-        )
-        .populate({
-            path: "visitorId",
-            select: "name age address +identityNumber phoneNumber email -_id"
-        })
-        .populate({
-            path: "guardId",
-            select: "name phoneNumber identityNumber address -_id"
-        })
-        .sort({ markedAt: -1 })
-        .lean();
+             organizationId: organization._id
+           }).select(
+             "visitorId guardId attemptedActivity previousActivity conflictType markedAt -_id")
+           .populate({
+           path: "visitorId",
+           select: "_id name age address phoneNumber email +identityCiphertext +identityLookup"})
+           .populate({
+           path: "guardId",
+           select: "name phoneNumber address -_id"
+          }).sort({ markedAt: -1 }).lean();
+
+
 
         // FORMAT RESPONSE WITHOUT INTERNAL IDs
-        const suspiciousVisitors = records.map(record => ({
-            visitor: record.visitorId,
-            guard: record.guardId,
-            attemptedActivity: record.attemptedActivity,
-            previousActivity: record.previousActivity,
-            conflictType: record.conflictType,
-            markedAt: record.markedAt
-        }));
+        const suspiciousVisitors = records.map(record => {
+
+              const profile = record.visitorId;
+
+              return {
+                  visitor: profile ? {
+                  name: profile.name,
+                  age: profile.age,
+                  address: profile.address,
+                  phoneNumber: profile.phoneNumber,
+                  email: profile.email,
+                  identityNumber: openVisitor(profile)
+                  } : null,
+
+        guard: record.guardId,
+        attemptedActivity: record.attemptedActivity,
+        previousActivity: record.previousActivity,
+        conflictType: record.conflictType,
+        markedAt: record.markedAt
+    };
+});
+
+
 
         return res.status(200).json({
             error: false,
@@ -217,7 +253,7 @@ router.route("/suspicious_visitors").post(checkValidGuard, async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Fetch suspicious visitors error:", error);
+        console.error("Fetch suspicious visitors error:", error.name);
         return res.status(500).json({
             error: true,
             message: "Internal server error."
