@@ -15,8 +15,7 @@ const {checkValidGuard}=require("../middleware/checkValidGuard");
 
 router.route("/signup").post(async (req, res) => {
   try {
-    const {name,email,password,phoneNumber,address,age,gender,employeeId,organizationCode} = req.body;
-
+    const {name,email,password,phoneNumber,address,age,gender} = req.body;
     //Validate required fields
     if (!name || !email || !password || !phoneNumber || !address) {
       return res.status(400).json({
@@ -43,68 +42,33 @@ router.route("/signup").post(async (req, res) => {
       });
     }
 
-// Validate organization if provided // 
-let organization = null;
-if (organizationCode !== undefined && organizationCode !== null) {
-  if (
-    typeof organizationCode !== "string" ||
-    !organizationCode.trim()
-  ) {
-    return res.status(400).json({
-      message: "Please provide a valid organization code."
-    });
-  }
-
-  // Find organization using organizationCode.
-  organization = await Organization.findOne({organizationCode: organizationCode.trim().toUpperCase()});
-  if (!organization) {
-    return res.status(404).json({
-      message: "Invalid organization code. Organization not found."
-    });
-  }
-}
-
     // Hash password
     const hashedPassword = await bcrypt.hash(password,10);
 
     // Create guard account
     const guard = await SecGaurd.create({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password: hashedPassword,
-      phoneNumber: phoneNumber.trim(),
-      address: address.trim(),
-      age,
-      gender,
-      employeeId,
-      organizationCode
-    });
+  name: name.trim(),
+  email: email.trim().toLowerCase(),
+  password: hashedPassword,
+  phoneNumber: phoneNumber.trim(),
+  address: address.trim(),
+  age,
+  gender,
+});
 
-    const guardData = guard.toObject();
+  const guardData = guard.toObject();
   delete guardData.password;
   delete guardData._id;
-
-
-    //Create pending organization membership
-    if (organization) {
-      await OrganizationGuard.create({
-        guardId: guard._id,
-        organizationId: organization._id,
-        status: "pending"
-      });
-    }
 
     // Generate JWT
     const token = createGuardToken(guard._id);
 
     // Return response
     return res.status(201).json({
-      message: organization
-        ? "Signup successful. Waiting for organization approval."
-        : "Signup successful.",
-       guard: guardData,
-      token
-    });
+        message: "Signup successful.",
+        guard: guardData,
+        token
+      });
 
   } catch (error) {
     if (error.code === 11000) {
@@ -183,18 +147,16 @@ router.route("/signin").post(async (req, res) => {
 router.route("/updateInfo").put(checkValidGuard, async (req, res) => {
   try {
     const guardId = req.gaurdID.id;
-    const { name,email,address,age,gender,phoneNumber,employeeId,oldPassword,newPassword} = req.body || {};
+    const {name, email, address, age, gender, phoneNumber, oldPassword, newPassword } = req.body || {};
 
     // Prepare fields for update
     const updateData = {};
 
     if (name !== undefined) updateData.name = name;
-    if (email !== undefined) updateData.email = email.trim().toLowerCase();
     if (address !== undefined) updateData.address = address;
     if (age !== undefined) updateData.age = age;
     if (gender !== undefined) updateData.gender = gender;
     if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-    if (employeeId !== undefined) updateData.employeeId = employeeId;
 
     // Check whether an email change was requested
     if (email !== undefined) {
@@ -205,6 +167,7 @@ router.route("/updateInfo").put(checkValidGuard, async (req, res) => {
           message: "Please enter a valid email address"
         });
       }
+      updateData.email = email.trim().toLowerCase();
     }
 
     // Check whether a password change was requested
@@ -316,35 +279,21 @@ router.route("/updateOrganizationInfo").put(checkValidGuard, async (req, res) =>
   try {
     const guardId = req.gaurdID.id;
 
-    const{ organizationCode,employeeId,currentPassword} = req.body || {};
+    const { organizationCode, currentPassword } = req.body || {};
 
-    // Validate that at least one field is provided
-    if (organizationCode === undefined && employeeId === undefined) {
+    if (typeof organizationCode !== "string" || !organizationCode.trim()) {
       return res.status(400).json({
-        message: "No information provided for update"
+        message: "Please provide a valid organization code"
       });
     }
 
-    // Validate current password
-    if ( typeof currentPassword !== "string" ||!currentPassword ) {
+    if (typeof currentPassword !== "string" || !currentPassword) {
       return res.status(400).json({
         message: "Current password is required"
       });
     }
 
-    // Validate organization code before database operations
-    let normalizedCode;
-
-    if (organizationCode !== undefined) {
-      if (typeof organizationCode !== "string" ||!organizationCode.trim()
-      ){
-        return res.status(400).json({
-          message: "Please provide a valid organization code"
-        });
-      }
-
-      normalizedCode = organizationCode.trim().toUpperCase();
-    }
+    const normalizedCode = organizationCode.trim().toUpperCase();
 
     // Find guard and retrieve password
     const guard = await SecGaurd.findById(guardId).select("+password");
@@ -363,11 +312,6 @@ router.route("/updateOrganizationInfo").put(checkValidGuard, async (req, res) =>
       });
     }
 
-    //  Prepare profile updates
-    const updateData = {};
-
-    if (employeeId !== undefined) {updateData.employeeId = employeeId;}
-
     // Start MongoDB transaction
     session = await mongoose.startSession();
 
@@ -375,58 +319,54 @@ router.route("/updateOrganizationInfo").put(checkValidGuard, async (req, res) =>
 
     await session.withTransaction(async () => {
 
-      // Check organization and create membership only when requested
-    if (normalizedCode !== undefined) {
-        // Find organization using its human-readable code
-      const organization = await Organization.findOne({organizationCode: normalizedCode}).session(session);
-
-        if (!organization) {
-          const error = new Error(
-            "Organization not found. Please check the organization code."
-          );
-          error.status = 404;
-          throw error;
-        }
-
-        // Create a pending membership request.
-        // The unique compound index prevents duplicate relationships.
-        await OrganizationGuard.create(
-          [{
-            guardId: guard._id,
-            organizationId: organization._id,
-            status: "pending"
-          }],
-          { session }
-        );
-
-        // Store the human-readable code in the guard profile
-        updateData.organizationCode = normalizedCode;
-      }
-
-      // Update guard profile in the same transaction
-      updatedGuard = await SecGaurd.findByIdAndUpdate(
-        guardId,
-        { $set: updateData },
-        {
-          returnDocument: "after",
-          runValidators: true,
-          session
-        }
-      ).select("-password -_id");
+       // Coordinate applications with approval, removal and account deletion.
+      updatedGuard = await SecGaurd.findOneAndUpdate(
+        { _id: guard._id, password: guard.password },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: "after", timestamps: false }
+      ).select("-password -_id").lean();
 
       if (!updatedGuard) {
-        const error = new Error("Security guard not found");
+        const error = new Error("Account changed. Please sign in again.");
+        error.status = 409;
+        throw error;
+      }
+
+      const approvedMembership = await OrganizationGuard.exists({
+        guardId: guard._id,
+        status: "allowed"
+      }).session(session);
+
+      if (approvedMembership) {
+        const error = new Error(
+          "You are already approved by an organization. " +
+          "Leave it before applying to another."
+        );
+        error.status = 409;
+        throw error;
+      }
+
+      const organization = await Organization.findOne({
+        organizationCode: normalizedCode
+      }).select("_id").session(session).lean();
+
+      if (!organization) {
+        const error = new Error("Organization not found. Please check the code.");
         error.status = 404;
         throw error;
       }
-    });
 
+      await OrganizationGuard.create([{
+        guardId: guard._id,
+        organizationId: organization._id,
+        status: "pending"
+      }], { session });
+
+    });
 
     //  Return successful response after transaction commits
     return res.status(200).json({
-      message: normalizedCode !== undefined 
-      ? "Organization request submitted successfully. Awaiting approval."
-        : "Employee ID updated successfully.",
+      message: "Organization request submitted successfully. Awaiting approval.",
       guard: updatedGuard
     });
 
@@ -541,6 +481,39 @@ router.delete("/delete", checkValidGuard, async (req, res) => {
     if (session) {
       await session.endSession();
     }
+  }
+});
+
+
+
+// Read the signed-in guard's latest profile.
+router.route("/refreshProfile").get( checkValidGuard, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+
+  try {
+    const guardId = req.gaurdID?.id;
+    if (!guardId || !mongoose.isValidObjectId(guardId)) {
+      return res.status(401).json({ message: "Guard authentication required." });
+    }
+
+    const guard = await SecGaurd.findById(guardId)
+      .select("name email phoneNumber address age gender employeeId organizationCode createdAt updatedAt -_id")
+      .lean();
+
+    if (!guard) {
+      return res.status(404).json({ message: "Security guard not found." });
+    }
+
+    guard.employeeId = guard.employeeId ?? null;
+    guard.organizationCode = guard.organizationCode ?? null;
+
+    return res.status(200).json({
+      message: "Profile refreshed successfully.",
+      guard
+    });
+  } catch (error) {
+    console.error("Guard profile refresh failed", error.name);
+    return res.status(500).json({ message: "Internal server error." });
   }
 });
 

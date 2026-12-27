@@ -24,10 +24,22 @@ const organizationGuardSchema = new mongoose.Schema(
   }
 );
 
+
 // Prevent duplicate relationships between the same guard and organization.
+organizationGuardSchema.index({ guardId: 1, organizationId: 1 },{ unique: true });
+
+// Allow only one approved organization per guard
 organizationGuardSchema.index(
-  { guardId: 1, organizationId: 1 },
-  { unique: true }
+    {
+        guardId: 1
+    },
+    {
+        name: "single_guard_membership",
+        unique: true,
+        partialFilterExpression: {
+            status: "allowed"
+        }
+    }
 );
 
 const OrganizationGuard = mongoose.model("OrganizationGuard",organizationGuardSchema);

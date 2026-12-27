@@ -9,7 +9,7 @@ const OrganizationGuard = require("../model/organizationGuardModel");
 const OrganizationVisitHistory = require("../model/organizationVisitHistoryModel");
 const {checkValidGuard}=require("../middleware/checkValidGuard");
 const OrganizationSuspiciousRecord = require("../model/organizationSuspiciousRecordModel");
-
+const {visitorLookup,openVisitor,InvalidIdentity} = require("../services/identity");
 
 //function to get  the time -------->
 function getVisitDate(timeZone = "Asia/Kolkata") {
@@ -31,6 +31,7 @@ function getVisitDate(timeZone = "Asia/Kolkata") {
 
 // Route for scanning visitor QR
 router.route("/scanVisitor").post(checkValidGuard, async (req, res) => {
+res.set("Cache-Control", "no-store");
 try {
 
 // VALIDATE REQUEST DATA
@@ -217,31 +218,37 @@ if (!membership) {
 
 // 8. FETCH PERMANENT VISITOR
 
-let visitor = null;
+const scanFields ="_id name email phoneNumber address age gender purpose isBlocked " +
+"+identityCiphertext +identityLookup";
+
+let visitor;
+
+// When guard scans visitor QR
 if (visitorId) {
-    if (!mongoose.isValidObjectId(visitorId)) {
+
+    if (typeof visitorId !== "string" ||!/^[0-9a-f]{24}$/i.test(visitorId)) {
         return res.status(400).json({
             error: true,
             message: "Invalid QR"
         });
     }
 
-    visitor = await PermanentVisitor.findById(visitorId)
-        .select("name email phoneNumber address age gender purpose isBlocked identityNumber")
-        .lean();
+    visitor = await PermanentVisitor.findById(visitorId).select(scanFields).lean();
 
 } else {
 
-    if (typeof IdentityNumber !== "string" || !IdentityNumber.trim()) {
-        return res.status(400).json({
-            error: true,
-            message: "Invalid identity number"
-        });
+    // When guard manually enters Aadhaar number
+    const identityLookup = visitorLookup(IdentityNumber);
+
+    visitor = await PermanentVisitor.findOne({
+        identityLookup
+    })
+    .select(scanFields)
+    .lean();
+
+    if (visitor && visitor.identityLookup !== identityLookup) {
+        throw new Error("Visitor lookup mismatch");
     }
-
-    visitor = await PermanentVisitor.findOne({ identityNumber: IdentityNumber.trim()
-}).select("name email phoneNumber address age gender purpose isBlocked identityNumber").lean();
-
 }
 
 
@@ -267,8 +274,11 @@ if (visitorId) {
         const todayHistory = await OrganizationVisitHistory.findOne({
             organizationId: selectedOrganizationId,
             visitorId: visitor._id,
+            ...(IdentityNumber ? {
+                identityLookup: visitor.identityLookup
+               } : {}),
             visitDate
-        }).select("_id visitDate activity name email phoneNumber age  address gender +identityNumber").lean();
+}).select("_id visitDate activity name email phoneNumber age address gender").lean();
         
     // 7. PREPARE VISITOR INFORMATION , IF HE VISIT TODAY USE THOSE INFO OTHERWISE NEW VISITOR INFO
         const visitorInfo = {
@@ -279,7 +289,6 @@ if (visitorId) {
               address: todayHistory?.address ?? visitor.address,
               age: todayHistory?.age ?? visitor.age,
               gender: todayHistory?.gender ?? visitor.gender,
-              identityNumber: todayHistory?.identityNumber ?? visitor.identityNumber,
               purpose: visitor.purpose || "",
               vehicleNumber: ""
             };
@@ -295,9 +304,12 @@ if (visitorId) {
             relevantHistory = await OrganizationVisitHistory.findOne({
                 organizationId: selectedOrganizationId,
                 visitorId: visitor._id,
-                visitDate: { $lt: visitDate },
-                "activity.0": { $exists: true }
-            }).sort({ visitDate: -1 }).select("_id visitDate activity name email age  phoneNumber address gender +identityNumber").lean();
+               ...(IdentityNumber ? {
+               identityLookup: visitor.identityLookup
+               } : {}),
+               visitDate: { $lt: visitDate },
+               "activity.0": { $exists: true }
+               }).sort({ visitDate: -1 }).select("_id visitDate activity").lean();
 
         }
 
@@ -347,7 +359,7 @@ if (visitorId) {
                     conflictType: "NOR",
                     visitState,
                     message: "CrossCheck Visitor Information And Record Entry",
-                    visitor: visitorInfo,
+                    visitor: {...visitorInfo,identityNumber: openVisitor(visitor)},
                     editableFields: ["purpose","vehicleNumber"]
                 });
             }
@@ -359,13 +371,14 @@ if (visitorId) {
                 organizationId: selectedOrganizationId,
                 visitorId: visitor._id,
                 visitDate,
+                identityCiphertext: visitor.identityCiphertext,
+                identityLookup: visitor.identityLookup,
                 age: visitor.age,
                 name: visitor.name,
                 email: visitor.email,
                 phoneNumber: visitor.phoneNumber,
                 address: visitor.address,
                 gender: visitor.gender,
-                identityNumber: visitor.identityNumber,
 
                 activity: [
                     {
@@ -395,19 +408,12 @@ if (visitorId) {
             // Do not modify visitor history here.
             // Frontend will show the appropriate form
             // or suspicious handling options.
-            console.log(visitor);
-            console.log({
-            identityNumber: visitor.identityNumber,
-            address: visitor.address,
-            age: visitor.age,
-            gender: visitor.gender
-        });
             return res.status(200).json({
                 outcome: "SUSPICIOUS_SCAN",
                 conflictType,
                 visitState,
                 message: conflictType === "ENT"? "Visitor's Previous Activity Was Also Entry.": "Visitor's Previous Activity Was Also Exit.",
-                visitor: visitorInfo,
+                visitor: {...visitorInfo,identityNumber: openVisitor(visitor)},
                 previousActivity: {
                     purpose: previousActivity.purpose ?? null,
                     vehicleNumber: previousActivity.vehicleNumber ?? null,
@@ -431,7 +437,7 @@ if (visitorId) {
                 conflictType: "NOR",
                 visitState,
                 message: "Verify Visitor Information And Record Entry",
-                visitor: visitorInfo,
+                visitor: {...visitorInfo,identityNumber: openVisitor(visitor)},
                 editableFields: [
                     "purpose",
                     "vehicleNumber"
@@ -509,9 +515,11 @@ if (visitorId) {
         // 5. Put today's exit time in the new document.
 
         const newDailyHistory = {
-              organizationId: selectedOrganizationId,
-              visitorId: visitor._id,
-              visitDate,
+             organizationId: selectedOrganizationId,
+             visitorId: visitor._id,
+             visitDate,
+             identityCiphertext: visitor.identityCiphertext,
+             identityLookup: visitor.identityLookup,
           // Fetch latest profile information
              name: visitor.name,
              email: visitor.email,
@@ -519,8 +527,6 @@ if (visitorId) {
              address: visitor.address,
              age: visitor.age,
              gender: visitor.gender,
-             identityNumber: visitor.identityNumber,
-
            // Preserve previous activity information
             activity: [
              {
@@ -584,14 +590,22 @@ const closedPreviousEntry =await OrganizationVisitHistory.updateOne(
 
     } 
     catch (error) {
-    console.error("Visitor QR scan error:", error);
 
-        if (error.status) {
-            return res.status(error.status).json({
-                error:true,
-                message: error.message
-            });
-        }
+     if (error instanceof InvalidIdentity) {
+        return res.status(400).json({
+            error: true,
+            message: "Please enter a valid Aadhaar number."
+        });
+    }
+
+    if (error.status === 409) {
+        return res.status(409).json({
+            error: true,
+            message: "Visitor activity has changed. Please scan again."
+        });
+    }
+
+    console.error("Visitor QR scan failed", error.name);
 
         if (error.code === 11000) {
             return res.status(409).json({
@@ -760,9 +774,10 @@ const {visitorId,organizationCode,activity,action,purpose,vehicleNumber,lastEntr
         // FETCH PERMANENT VISITOR
 
         const visitor = await PermanentVisitor.findById(visitorId)
-            .select(
-                "name email phoneNumber address age gender purpose isBlocked identityNumber suspiciousCount"
-            ).lean();
+         .select(
+        "_id name email phoneNumber address age gender purpose isBlocked suspiciousCount " +
+        "+identityCiphertext +identityLookup"
+         ).lean();
 
         if (!visitor){
             return res.status(404).json({
@@ -807,7 +822,7 @@ const {visitorId,organizationCode,activity,action,purpose,vehicleNumber,lastEntr
         if (relevantHistory && activities.length === 0) {
             return res.status(409).json({
                 error:true,
-                message: "Visitor history is inconsistent , Scanning may not work, tell him to create a new visitor account "
+               message: "Visit history is inconsistent. Please contact support before trying again."
             });
         }
 
@@ -834,17 +849,18 @@ const lastActivityType = previousActivity? (previousActivity.exitTime == null? "
         //  PREPARE VISITOR SNAPSHOT
 
         const visitorSnapshot = {
-            organizationId: selectedOrganizationId,
-            visitorId: visitor._id,
-            visitDate,
-            name: visitor.name,
-            email: visitor.email,
-            age: visitor.age,
-            phoneNumber: visitor.phoneNumber,
-            address: visitor.address,
-            gender: visitor.gender,
-            identityNumber: visitor.identityNumber
-        };
+             organizationId: selectedOrganizationId,
+             visitorId: visitor._id,
+             visitDate,
+             identityCiphertext: visitor.identityCiphertext,
+             identityLookup: visitor.identityLookup,
+             name: visitor.name,
+             email: visitor.email,
+             age: visitor.age,
+             phoneNumber: visitor.phoneNumber,
+             address: visitor.address,
+             gender: visitor.gender,
+            };
 
 
     // NORMALIZE PURPOSE AND VEHICLE NUMBER
@@ -1264,7 +1280,7 @@ await OrganizationSuspiciousRecord.create([
         }
 
     } catch (error) {
-        console.error("Complete visitor scan error:", error);
+        console.error("Complete visitor scan error:", error.name);
         if (error.status) {
             return res.status(error.status).json({
                 error:true,

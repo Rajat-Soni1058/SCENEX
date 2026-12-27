@@ -2,12 +2,14 @@ const express = require("express");
 const router = express.Router();
 const bcrypt = require("bcryptjs");
 
-
+const { Types } = require("mongoose");
 const Pvisitor = require("../model/permanentVisitorModel");
 const {checkValidPvisitor}= require("../middleware/checkValidPVisitor")
 const {createPvisitorToken}=require("../services/createPVisitorToken");
-const {validateAadhaarNumber}=require("../services/isValidAadhaarNumber");
+const { protectVisitor,maskedVisitor,InvalidIdentity } = require("../services/identity");
 
+const blockedMessage ="Your SCENEX account is currently blocked. Account deletion through the application is temporarily unavailable ."+
+"To request account deletion or a review of your account restrictions, please contact us from your registered Gmail address.";
 
 // route to signup for new pvisitor // ------->
 router.route("/signup").post(async (req, res) => {
@@ -23,65 +25,87 @@ router.route("/signup").post(async (req, res) => {
       phoneNumber,
       identityNumber,
       purpose
-    } = req.body;
+    } = req.body||{};
 
     // Check required fields
-    if (!name || !email || !password ||!identityNumber) {
-      return res.status(400).json({
-        error: "Name, email, and password are required"
-      });
-    }
-    // VALIDATE AADHAAR NUMBER
-    const aadhaarResult = validateAadhaarNumber(identityNumber);
-    if (!aadhaarResult.valid) {
-    return res.status(400).json({
-        error: aadhaarResult.message
-    });
-   }
+   if (
+  typeof name !== "string" ||
+  !name.trim() ||
+  typeof password !== "string" ||
+  !password ||
+  !identityNumber
+  ) {
+  return res.status(400).json({
+    error: "Name, password and Aadhaar number are required."
+  });
+  }
+
+  // Normalize email
+  const accountEmail = typeof email === "string"? email.trim().toLowerCase() : "";
+
+  // Validate Gmail address
+  if (!/^[^\s@]+@gmail\.com$/.test(accountEmail)) {
+  return res.status(400).json({
+    error: "Please enter a valid Gmail address."
+  });
+  }
+
+   // Generate visitor ID before saving in MongoDB
+   const visitorId = new Types.ObjectId();
+
+   // Validate, encrypt and generate HMAC
+   const {identityCiphertext,identityLookup} = protectVisitor(identityNumber, visitorId);
    
-    // Check if user already exists
-    const visitor = await Pvisitor.findOne({ email });
+    // Check duplicate email or Aadhaar
+   const exists = await Pvisitor.exists({
+     $or: [{ email: accountEmail },{ identityLookup }]});
 
-    if (visitor) {
-      return res.status(400).json({
-        error: "User already exists"
-      });
-    }
-
-    // check that adhaar exist already 
-    const existingAadhaar = await Pvisitor.findOne({
-    identityNumber: aadhaarResult.normalizedNumber
-    }).select("_id").lean();
-
-   if (existingAadhaar) {
-    return res.status(409).json({
-        error: "This Aadhaar number is already registered."
-    });
+   if (exists) {
+   return res.status(409).json({
+    error: "Email or Aadhaar number is already registered."
+  });
   }
 
     // Hash password
     const hashedpassword = await bcrypt.hash(password, 10);
 
     // Create new permanent visitor
-    const newPVisitor = await Pvisitor.create({
-      name,
-      email,
-      password: hashedpassword,
-      address,
-      age,
-      gender,
-      phoneNumber,
-      identityNumber: aadhaarResult.normalizedNumber,
-      purpose
-    });
+      const newPVisitor = await Pvisitor.create({
+         _id: visitorId,
+         name,
+         email: accountEmail,
+         password: hashedpassword,
+         address,
+         age,
+         gender,
+         phoneNumber,
+         identityCiphertext,
+         identityLookup,
+         purpose
+         });
 
-    // Generate JWT
-    const token = createPvisitorToken(newPVisitor);
+        // Generate JWT using visitor ID
+       const token = createPvisitorToken({
+               _id: newPVisitor._id
+              });
 
-const visitorResponse = newPVisitor.toObject();
-delete visitorResponse.password;
-delete visitorResponse._id;
-delete visitorResponse.suspiciousCount;
+// Prepare visitor response
+const visitorResponse = {
+  name: newPVisitor.name,
+  email: newPVisitor.email,
+  address: newPVisitor.address,
+  age: newPVisitor.age,
+  gender: newPVisitor.gender,
+  phoneNumber: newPVisitor.phoneNumber,
+  purpose: newPVisitor.purpose,
+  isBlocked: newPVisitor.isBlocked,
+  createdAt: newPVisitor.createdAt,
+  updatedAt: newPVisitor.updatedAt,
+  identityNumber: maskedVisitor(newPVisitor)
+};
+
+// Prevent response caching
+res.set("Cache-Control", "no-store");
 
 return res.status(201).json({
   message: "Signup successful",
@@ -91,11 +115,19 @@ return res.status(201).json({
   }
    catch (error) {
 
-    if (error.code === 11000) {
-        return res.status(409).json({
-            error: "Email or Aadhaar number is already registered."
-        });
-    }
+    // Handle invalid Aadhaar number
+       if (error instanceof InvalidIdentity) {
+           return res.status(400).json({
+            error: error.message
+           });
+         }
+
+    // Handle duplicate email or Aadhaar
+       if (error.code === 11000) {
+          return res.status(409).json({
+           error: "Email or Aadhaar number is already registered."
+          });
+        }
 
     if ( error.name === "ValidationError" || error.name === "CastError") {
         return res.status(400).json({
@@ -115,58 +147,72 @@ return res.status(201).json({
 // Route for signin //--------------->
 router.route("/signin").post(async (req, res) => {
   try {
-    const { email, password } = req.body;
 
-    // Check required fields
-    if (!email || !password) {
+    const { email, password } = req.body || {};
+
+  // Check required fields
+  if (typeof email !== "string" ||!email.trim() || typeof password !== "string" || !password ) {
       return res.status(400).json({
-        error: "Email or password is required"
-      });
-    }
-
-    // Find visitor by email
-    const visitor = await Pvisitor.findOne({
-      email: email.trim().toLowerCase()
+      error: "Email and password are required."
     });
+  }
 
-    if (!visitor) {
-      return res.status(401).json({
-        error: "Invalid email "
-      });
-    }
+        // Find visitor by email
+        const visitor = await Pvisitor.findOne({
+                  email: email.trim().toLowerCase()
+          }).select("+password +identityCiphertext +identityLookup");
+           
 
-    // Check password
-    const isPasswordCorrect = await bcrypt.compare(
-      password,
-      visitor.password
-    );
+          if (!visitor) {
+            return res.status(401).json({
+                error: "Invalid email "
+                });
+            }
 
-    if (!isPasswordCorrect) {
-      return res.status(401).json({
-        error: " Invalid password "
-      });
-    }
 
-    // Check whether account is blocked
-    if (visitor.isBlocked) {
-      return res.status(403).json({
-        error: "Your account is blocked"
-      });
-    }
+        // Verify password
+        if (!(await bcrypt.compare(password, visitor.password))) {
+           return res.status(401).json({
+            error: "Invalid password."
+           });
+           }
 
-    // Generate JWT
-    const token = createPvisitorToken(visitor);
-    const visitorData = visitor.toObject();
+        // Check whether account is blocked
+       if (visitor.isBlocked) {
+          return res.status(403).json({
+          error: "Your SCENEX account is currently blocked. Mail us from your registered email address and briefly explain your concern."
+       });
+      }
 
-    delete visitorData.password;
-    delete visitorData._id;
-    delete visitorData.suspiciousCount;
+        // Generate JWT
+        const token = createPvisitorToken({
+             _id: visitor._id
+        });
 
-    return res.status(200).json({
-      message: "Signin successful",
-      token,
-      visitor:visitorData
-    });
+        // Prepare visitor response
+         const visitorData = {
+           name: visitor.name,
+           email: visitor.email,
+           address: visitor.address,
+           age: visitor.age,
+           gender: visitor.gender,
+           phoneNumber: visitor.phoneNumber,
+           purpose: visitor.purpose,
+           isBlocked: visitor.isBlocked,
+           createdAt: visitor.createdAt,
+           updatedAt: visitor.updatedAt,
+          // Return masked Aadhaar
+          identityNumber: maskedVisitor(visitor)
+        };
+
+        // Prevent response caching
+        res.set("Cache-Control", "no-store");
+
+        return res.status(200).json({
+           message: "Signin successful",
+           token,
+           visitor: visitorData
+        });
 
   } catch (error) {
     return res.status(500).json({
@@ -180,112 +226,176 @@ router.route("/signin").post(async (req, res) => {
 router.route("/updateinfo").put(checkValidPvisitor, async (req, res) => {
   try {
     const pvisitorId = req.pvisitor.id;
-    const { name, email,address,age,gender,phoneNumber,identityNumber,purpose,oldPassword,newPassword
-    } = req.body || {};
+    const body = req.body || {};
 
-    //Prepare profile fields for update------>
-    const updateData = {};
+// Fields allowed for editing
+const editable = [
+  "name",
+  "email",
+  "address",
+  "age",
+  "gender",
+  "phoneNumber",
+  "purpose"
+];
 
-    if (name !== undefined) updateData.name = name;
-    if (email !== undefined) updateData.email = email.trim().toLowerCase();
-    if (address !== undefined) updateData.address = address;
-    if (age !== undefined) updateData.age = age;
-    if (gender !== undefined) updateData.gender = gender;
-    if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-    if (identityNumber !== undefined) updateData.identityNumber = identityNumber;
-    if (purpose !== undefined) updateData.purpose = purpose;
+const allowed = [
+  ...editable,
+  "oldPassword",
+  "newPassword"
+];
 
+// Reject unsupported fields
+if (Object.keys(body).some(field => !allowed.includes(field))) {
+  return res.status(400).json({
+    message: "Unsupported field. Aadhaar cannot be edited."
+  });
+}
 
-    // Check whether an email change was requested
-    if (email !== undefined) {
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const { oldPassword, newPassword } = body;
 
-        if (typeof email !== "string" || !emailRegex.test(email.trim())) {
-        return res.status(400).json({
-          message: "Please enter a valid email address"
-        });
-      }
-    }
+const updateData = {};
 
-    //Check whether a password change was requested---------->
-    const changingPassword = oldPassword !== undefined || newPassword !== undefined;
-    
-    if (changingPassword) {
-    // Both passwords are required
-      if (!oldPassword || !newPassword) {
-        return res.status(400).json({
-          message: "Both old password and new password are required"
-        });
-      }
-      // New password must differ from the old password
-      if (oldPassword === newPassword) {
-        return res.status(400).json({
-          message: "New password must be different from the old password"
-        });
-      }
+// Prepare profile fields for update
+for (const field of editable) {
+  if (body[field] !== undefined) {
+    updateData[field] = body[field];
+  }
+}
 
-      // Find the visitor
-      const visitor = await Pvisitor.findById(pvisitorId);
-      if (!visitor) {
-        return res.status(404).json({
-          message: "User not found"
-        });
-      }
+// Validate Gmail address
+if (body.email !== undefined) {
 
-      // Verify the old password
-      const isPasswordCorrect = await bcrypt.compare(
-        oldPassword,
-        visitor.password
-      );
-
-      if (!isPasswordCorrect) {
-        return res.status(401).json({
-          message: "Old password is incorrect. No information was updated."
-        });
-      }
-      // Hash the new password
-      updateData.password = await bcrypt.hash(newPassword, 10);
-    }
-
-    //Check whether there is anything to update
-    if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({
-        message: "No information provided for update"
-      });
-    }
-
-    // Update the visitor information-------->
-    const updatedVisitor = await Pvisitor.findByIdAndUpdate(
-      pvisitorId,
-      { $set: updateData },
-      {
-        returnDocument: "after",
-        runValidators: true
-      }
-    ).select("-password -suspiciousCount -_id");
-
-    // 5. Check whether the visitor exists
-    if (!updatedVisitor) {
-      return res.status(404).json({
-        message: "User not found"
-      });
-    }
-
-    // 6. Return the updated information
-    return res.status(200).json({
-      message: "Visitor information updated successfully",
-      visitor: updatedVisitor
+  if (
+    typeof body.email !== "string" ||
+    !/^[^\s@]+@gmail\.com$/i.test(body.email.trim())
+  ) {
+    return res.status(400).json({
+      message: "Please enter a valid Gmail address."
     });
+  }
+
+  updateData.email = body.email.trim().toLowerCase();
+}
+
+
+    const changingPassword =
+  oldPassword !== undefined ||
+  newPassword !== undefined;
+
+// Check whether anything needs updating
+if (
+  !changingPassword &&
+  Object.keys(updateData).length === 0
+) {
+  return res.status(400).json({
+    message: "No information provided for update"
+  });
+}
+
+// Validate password change request
+if (changingPassword) {
+
+  if (
+    typeof oldPassword !== "string" ||
+    !oldPassword ||
+    typeof newPassword !== "string" ||
+    !newPassword
+  ) {
+    return res.status(400).json({
+      message: "Both old password and new password are required"
+    });
+  }
+
+  if (oldPassword === newPassword) {
+    return res.status(400).json({
+      message: "New password must be different from the old password"
+    });
+  }
+}
+
+// Fetch visitor
+const current = await Pvisitor.findById(pvisitorId).select("+password +identityCiphertext +identityLookup");
+
+if (!current) {
+  return res.status(404).json({
+    message: "User not found"
+  });
+}
+
+// Check blocked status
+if (current.isBlocked) {
+  return res.status(403).json({
+    message: "Your account is blocked"
+  });
+}
+
+const filter = {
+  _id: pvisitorId,
+  isBlocked: { $ne: true }
+};
+
+// Verify old password
+if (changingPassword) {
+
+  const isPasswordCorrect = await bcrypt.compare(
+    oldPassword,
+    current.password
+  );
+
+  if (!isPasswordCorrect) {
+    return res.status(401).json({
+      message: "Old password is incorrect. No information was updated."
+    });
+  }
+
+  filter.password = current.password;
+
+  updateData.password = await bcrypt.hash(newPassword, 10);
+}
+
+// Prepare masked Aadhaar before updating
+const maskedNumber = maskedVisitor(current);
+
+  const updatedVisitor = await Pvisitor.findOneAndUpdate(
+  filter,
+  { $set: updateData },
+  {
+    returnDocument: "after",
+    runValidators: true
+  }
+).select("-password -suspiciousCount -_id");
+
+if (!updatedVisitor) {
+  return res.status(409).json({
+    message: "Account unavailable or changed. Please sign in again."
+  });
+}
+
+// Prepare response
+const visitorData = {
+  name: updatedVisitor.name,
+  email: updatedVisitor.email,
+  address: updatedVisitor.address,
+  age: updatedVisitor.age,
+  gender: updatedVisitor.gender,
+  phoneNumber: updatedVisitor.phoneNumber,
+  purpose: updatedVisitor.purpose,
+  isBlocked: updatedVisitor.isBlocked,
+  createdAt: updatedVisitor.createdAt,
+  updatedAt: updatedVisitor.updatedAt,
+  identityNumber: maskedNumber
+};
+
+res.set("Cache-Control", "no-store");
+
+return res.status(200).json({
+  message: "Visitor information updated successfully",
+  visitor: visitorData
+});
 
   } catch (error) {
-    console.error("Update visitor error:", {
-    userId: req.pvisitor?.id,
-    errorMessage: error.message,
-    errorCode: error.code,
-    errorName: error.name,
-    timestamp: new Date().toISOString()
-  });
-
+    console.error("Update visitor failed:", error.name);
     // Handle duplicate email errors
     if (error.code === 11000) {
       return res.status(409).json({
@@ -296,7 +406,7 @@ router.route("/updateinfo").put(checkValidPvisitor, async (req, res) => {
     // Handle Mongoose validation errors
     if (error.name === "ValidationError" || error.name === "CastError") {
       return res.status(400).json({
-        message: error.message
+       message: "Invalid visitor information."
       });
     }
 
@@ -314,13 +424,13 @@ router.route("/delete").delete(checkValidPvisitor, async (req, res) => {
     const pvisitorId = req.pvisitor.id;
     const { password } = req.body||{};
 
-    if (!password) {
+    if (typeof password !== "string" || !password){
       return res.status(400).json({
         message: "Password is required to delete your account"
       });
     }
     // Find the visitor account ---------->
-    const visitor = await Pvisitor.findById(pvisitorId);
+    const visitor = await Pvisitor.findById(pvisitorId).select("password");
 
     if (!visitor) {
       return res.status(404).json({
@@ -340,8 +450,32 @@ router.route("/delete").delete(checkValidPvisitor, async (req, res) => {
       });
     }
 
-    // Delete the account
-    await Pvisitor.findByIdAndDelete(pvisitorId);
+    // Delete only if the visitor is not blocked
+    const deleted = await Pvisitor.findOneAndDelete({
+        _id: pvisitorId,
+        password: visitor.password,
+        isBlocked: false
+    }).select("_id");
+
+    if(!deleted) {
+    // Check whether the visitor is blocked
+    const blocked = await Pvisitor.exists({
+     _id: pvisitorId,
+     isBlocked: true
+    });
+
+    if (blocked){
+      return res.status(403).json({
+      code: "ACCOUNT_BLOCKED",
+      message: blockedMessage
+    });
+   }
+
+    return res.status(409).json({
+     message: "Account unavailable or changed. Please sign in again."
+  });
+
+}
 
     // Send success response
     return res.status(200).json({
@@ -349,7 +483,7 @@ router.route("/delete").delete(checkValidPvisitor, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Account deletion error:", error);
+      console.error("Account deletion failed:", error.name);
 
     return res.status(500).json({
       message: "Internal server error"

@@ -48,12 +48,14 @@ const securityGuardSchema = new mongoose.Schema(
     },
     employeeId: {
       type: String,
-      trim: true
+      trim: true,
+      default: null
     },
     organizationCode: {
-        
-      type: String,
-       default: null
+    type: String,
+    trim: true,
+    uppercase: true,
+    default: null
     }
   },
   {
