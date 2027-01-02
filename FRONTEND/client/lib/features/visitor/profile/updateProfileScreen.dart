@@ -12,6 +12,12 @@ class VisitorUpdateProfileScreen extends StatefulWidget {
       _VisitorUpdateProfileScreenState();
 }
 
+String _maskIdentityNumber(String value) {
+  final digits = value.replaceAll(RegExp(r'\D'), '');
+  if (digits.length < 4) return 'Not available';
+  return 'XXXX XXXX ${digits.substring(digits.length - 4)}';
+}
+
 class _VisitorUpdateProfileScreenState
     extends State<VisitorUpdateProfileScreen> {
   final _formKey = GlobalKey<FormState>();
@@ -44,7 +50,7 @@ class _VisitorUpdateProfileScreenState
       text: _value(profile['phoneNumber']),
     );
     _identityController = TextEditingController(
-      text: _value(profile['identityNumber']),
+      text: _maskIdentityNumber(_value(profile['identityNumber'])),
     );
     _ageController = TextEditingController(text: _value(profile['age']));
     _purposeController = TextEditingController(
@@ -87,7 +93,6 @@ class _VisitorUpdateProfileScreenState
         _emailController.text.trim() != _value(original['email']) ||
         _addressController.text.trim() != _value(original['address']) ||
         _phoneController.text.trim() != _value(original['phoneNumber']) ||
-        _identityController.text.trim() != _value(original['identityNumber']) ||
         int.parse(_ageController.text.trim()) !=
             int.tryParse(_value(original['age'])) ||
         _gender != _value(original['gender']).toLowerCase() ||
@@ -108,7 +113,6 @@ class _VisitorUpdateProfileScreenState
         email: _emailController.text.trim(),
         address: _addressController.text.trim(),
         phoneNumber: _phoneController.text.trim(),
-        identityNumber: _identityController.text.trim(),
         age: int.parse(_ageController.text.trim()),
         gender: _gender!,
         purpose: _purposeController.text.trim(),
@@ -140,6 +144,7 @@ class _VisitorUpdateProfileScreenState
 
   Widget _buildTextField({
     required String label,
+    required IconData icon,
     required TextEditingController controller,
     TextInputType keyboardType = TextInputType.text,
     String? Function(String?)? validator,
@@ -158,6 +163,7 @@ class _VisitorUpdateProfileScreenState
             horizontal: 14,
             vertical: 16,
           ),
+          prefixIcon: Icon(icon, color: VisitorUi.green),
         ),
       ),
     );
@@ -170,7 +176,7 @@ class _VisitorUpdateProfileScreenState
       child: Scaffold(
         appBar: AppBar(
           title: const Text(
-            'Update Profile',
+            'Edit Profile',
             style: TextStyle(fontWeight: FontWeight.w800),
           ),
         ),
@@ -181,107 +187,111 @@ class _VisitorUpdateProfileScreenState
               padding: const EdgeInsets.fromLTRB(22, 12, 22, 28),
               children: [
                 VisitorUi.sectionTitle(
-                  'Edit your information',
-                  'Keep your visitor details up to date',
+                  'My Profile',
+                  'Keep your SCENEX visitor details up to date',
                 ),
                 const SizedBox(height: 24),
-
-                _buildTextField(
-                  label: 'Full Name',
-                  controller: _nameController,
-                  validator: _requiredValidator,
-                ),
-
-                _buildTextField(
-                  label: 'Email',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Email is required';
-                    }
-                    if (!RegExp(
-                      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-                    ).hasMatch(value.trim())) {
-                      return 'Enter a valid email';
-                    }
-                    return null;
-                  },
-                ),
-
-                _buildTextField(
-                  label: 'Address',
-                  controller: _addressController,
-                  validator: _requiredValidator,
-                ),
-
-                _buildTextField(
-                  label: 'Phone Number',
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  validator: _requiredValidator,
-                ),
-
-                _buildTextField(
-                  label: 'Aadhaar Number',
-                  controller: _identityController,
-                  keyboardType: TextInputType.number,
-                  validator: _requiredValidator,
-                ),
-
-                _buildTextField(
-                  label: 'Age',
-                  controller: _ageController,
-                  keyboardType: TextInputType.number,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Age is required';
-                    }
-
-                    final age = int.tryParse(value.trim());
-
-                    if (age == null || age < 1 || age > 120) {
-                      return 'Enter a valid age';
-                    }
-
-                    return null;
-                  },
-                ),
-
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: DropdownButtonFormField<String>(
-                    value: _gender,
-                    decoration: const InputDecoration(
-                      labelText: 'Gender',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'male', child: Text('Male')),
-                      DropdownMenuItem(value: 'female', child: Text('Female')),
-                      DropdownMenuItem(value: 'other', child: Text('Other')),
+                VisitorUi.roundedCard(
+                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
+                  child: Column(
+                    children: [
+                      _buildTextField(
+                        label: 'Full Name',
+                        icon: Icons.person_outline,
+                        controller: _nameController,
+                        validator: _requiredValidator,
+                      ),
+                      _buildTextField(
+                        label: 'Email',
+                        icon: Icons.email_outlined,
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Email is required';
+                          }
+                          if (!RegExp(
+                            r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                          ).hasMatch(value.trim())) {
+                            return 'Enter a valid email';
+                          }
+                          return null;
+                        },
+                      ),
+                      _buildTextField(
+                        label: 'Address',
+                        icon: Icons.location_on_outlined,
+                        controller: _addressController,
+                        validator: _requiredValidator,
+                      ),
+                      _buildTextField(
+                        label: 'Phone Number',
+                        icon: Icons.phone_outlined,
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        validator: _requiredValidator,
+                      ),
+                      _buildTextField(
+                        label: 'Aadhaar Number',
+                        icon: Icons.badge_outlined,
+                        controller: _identityController,
+                        readOnly: true,
+                      ),
+                      _buildTextField(
+                        label: 'Age',
+                        icon: Icons.calendar_month_outlined,
+                        controller: _ageController,
+                        keyboardType: TextInputType.number,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Age is required';
+                          }
+                          final age = int.tryParse(value.trim());
+                          if (age == null || age < 1 || age > 120) {
+                            return 'Enter a valid age';
+                          }
+                          return null;
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _gender,
+                          decoration: const InputDecoration(
+                            labelText: 'Gender',
+                            prefixIcon: Icon(
+                              Icons.transgender,
+                              color: VisitorUi.green,
+                            ),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'male', child: Text('Male')),
+                            DropdownMenuItem(
+                              value: 'female',
+                              child: Text('Female'),
+                            ),
+                            DropdownMenuItem(value: 'other', child: Text('Other')),
+                          ],
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return 'Please select your gender';
+                            }
+                            return null;
+                          },
+                          onChanged: (value) {
+                            setState(() => _gender = value);
+                          },
+                        ),
+                      ),
+                      _buildTextField(
+                        label: 'Usual Purpose of Visit',
+                        icon: Icons.work_outline,
+                        controller: _purposeController,
+                        validator: _requiredValidator,
+                      ),
                     ],
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Please select your gender';
-                      }
-                      return null;
-                    },
-                    onChanged: (value) {
-                      setState(() {
-                        _gender = value;
-                      });
-                    },
                   ),
                 ),
-
-                _buildTextField(
-                  label: 'Purpose of Visit',
-                  controller: _purposeController,
-                  validator: _requiredValidator,
-                ),
-
-                const SizedBox(height: 12),
 
                 const SizedBox(height: 12),
 

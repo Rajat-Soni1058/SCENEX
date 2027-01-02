@@ -67,7 +67,7 @@ class VisitorUi {
     );
   }
 
-  static Widget sectionTitle(String title, String subtitle) {
+  static Widget sectionTitle(String title, String? subtitle) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -81,7 +81,7 @@ class VisitorUi {
           ),
         ),
         const SizedBox(height: 6),
-        Text(subtitle, style: const TextStyle(color: muted, fontSize: 14)),
+        Text(subtitle!, style: const TextStyle(color: muted, fontSize: 14)),
       ],
     );
   }
