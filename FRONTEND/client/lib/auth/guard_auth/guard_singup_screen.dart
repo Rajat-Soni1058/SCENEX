@@ -1,4 +1,3 @@
-
 import 'package:client/features/guard/home/guardHome.dart';
 import 'package:flutter/material.dart';
 import 'package:client/services/guard_auth_service.dart';
@@ -14,7 +13,6 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
   final PageController _pageController = PageController();
 
   final List<GlobalKey<FormState>> _formKeys = [
-    GlobalKey<FormState>(),
     GlobalKey<FormState>(),
     GlobalKey<FormState>(),
   ];
@@ -35,10 +33,8 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
   final addressController = TextEditingController();
   String? selectedGender;
 
-  // Step 3 controllers
+  // Contact details
   final phoneController = TextEditingController();
-  final employeeIdController = TextEditingController();
-  final organizationCodeController = TextEditingController();
 
   @override
   void dispose() {
@@ -53,8 +49,6 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
     addressController.dispose();
 
     phoneController.dispose();
-    employeeIdController.dispose();
-    organizationCodeController.dispose();
 
     super.dispose();
   }
@@ -65,7 +59,7 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
       return;
     }
 
-    if (currentStep < 2) {
+    if (currentStep < 1) {
       setState(() {
         currentStep++;
       });
@@ -95,7 +89,7 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
 
   // Submit signup
   Future<void> submitSignup() async {
-    if (!_formKeys[2].currentState!.validate()) {
+    if (!_formKeys[1].currentState!.validate()) {
       return;
     }
 
@@ -114,36 +108,28 @@ class _GuardSignupScreenState extends State<GuardSignupScreen> {
             ? null
             : int.parse(ageController.text.trim()),
         gender: selectedGender,
-        employeeId: employeeIdController.text.trim(),
-        organizationCode: organizationCodeController.text.trim().isEmpty ? null :organizationCodeController.text.trim(),
       );
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            result['message'] ?? 'Signup successful',
-          ),
+          content: Text(result['message'] ?? 'Signup successful'),
           backgroundColor: Colors.green,
         ),
       );
 
-Navigator.pushAndRemoveUntil(
-  context,
-  MaterialPageRoute(
-    builder: (context) => const GuardhomeScreen(),
-  ),
-  (route) => false,
-);
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (context) => const GuardhomeScreen()),
+        (route) => false,
+      );
     } catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            e.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.red,
         ),
       );
@@ -176,11 +162,10 @@ Navigator.pushAndRemoveUntil(
         labelText: label,
         prefixIcon: Icon(icon),
         suffixIcon: suffixIcon,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
       ),
-      validator: validator ??
+      validator:
+          validator ??
           (value) {
             if (value == null || value.trim().isEmpty) {
               return '$label is required';
@@ -225,9 +210,7 @@ Navigator.pushAndRemoveUntil(
             isPassword: obscurePassword,
             suffixIcon: IconButton(
               icon: Icon(
-                obscurePassword
-                    ? Icons.visibility_off
-                    : Icons.visibility,
+                obscurePassword ? Icons.visibility_off : Icons.visibility,
               ),
               onPressed: () {
                 setState(() {
@@ -263,8 +246,7 @@ Navigator.pushAndRemoveUntil(
               ),
               onPressed: () {
                 setState(() {
-                  obscureConfirmPassword =
-                      !obscureConfirmPassword;
+                  obscureConfirmPassword = !obscureConfirmPassword;
                 });
               },
             ),
@@ -321,7 +303,7 @@ Navigator.pushAndRemoveUntil(
           const SizedBox(height: 20),
 
           DropdownButtonFormField<String>(
-            value: selectedGender,
+            initialValue: selectedGender,
             decoration: InputDecoration(
               labelText: 'Gender (Optional)',
               prefixIcon: const Icon(Icons.people_outline),
@@ -330,18 +312,9 @@ Navigator.pushAndRemoveUntil(
               ),
             ),
             items: const [
-              DropdownMenuItem(
-                value: 'male',
-                child: Text('Male'),
-              ),
-              DropdownMenuItem(
-                value: 'female',
-                child: Text('Female'),
-              ),
-              DropdownMenuItem(
-                value: 'other',
-                child: Text('Other'),
-              ),
+              DropdownMenuItem(value: 'male', child: Text('Male')),
+              DropdownMenuItem(value: 'female', child: Text('Female')),
+              DropdownMenuItem(value: 'other', child: Text('Other')),
             ],
             onChanged: (value) {
               setState(() {
@@ -358,16 +331,7 @@ Navigator.pushAndRemoveUntil(
             icon: Icons.location_on_outlined,
             maxLines: 2,
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget buildStepThree() {
-    return Form(
-      key: _formKeys[2],
-      child: Column(
-        children: [
+          const SizedBox(height: 20),
           buildTextField(
             controller: phoneController,
             label: 'Phone Number',
@@ -378,42 +342,12 @@ Navigator.pushAndRemoveUntil(
                 return 'Phone number is required';
               }
 
-              if (!RegExp(r'^[0-9]{10,15}$')
-                  .hasMatch(value.trim())) {
+              if (!RegExp(r'^[0-9]{10,15}$').hasMatch(value.trim())) {
                 return 'Enter a valid phone number';
               }
 
               return null;
             },
-          ),
-
-          const SizedBox(height: 20),
-
-          buildTextField(
-            controller: employeeIdController,
-            label: 'Employee ID (Optional)',
-            icon: Icons.badge_outlined,
-            validator: (_) => null,
-          ),
-
-          const SizedBox(height: 20),
-
-          buildTextField(
-            controller: organizationCodeController,
-            label: 'Organization Code (Optional)',
-            icon: Icons.business_outlined,
-            validator: (_) => null,
-          ),
-
-          const SizedBox(height: 12),
-
-          const Text(
-            'If you have an organization code, enter it to request '
-            'membership in your organization. Approval may be required.',
-            style: TextStyle(
-              color: Colors.grey,
-              fontSize: 13,
-            ),
           ),
         ],
       ),
@@ -438,14 +372,12 @@ Navigator.pushAndRemoveUntil(
             children: [
               // Step indicator
               Row(
-                children: List.generate(3, (index) {
+                children: List.generate(2, (index) {
                   final active = index <= currentStep;
 
                   return Expanded(
                     child: Container(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                      ),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
                       height: 5,
                       decoration: BoxDecoration(
                         color: active
@@ -461,7 +393,7 @@ Navigator.pushAndRemoveUntil(
               const SizedBox(height: 25),
 
               Text(
-                'Step ${currentStep + 1} of 3',
+                'Step ${currentStep + 1} of 2',
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -473,8 +405,7 @@ Navigator.pushAndRemoveUntil(
               Text(
                 [
                   'Create your login credentials',
-                  'Enter your personal details',
-                  'Enter your work details',
+                  'Enter your personal and contact details',
                 ][currentStep],
                 style: const TextStyle(color: Colors.grey),
               ),
@@ -486,15 +417,8 @@ Navigator.pushAndRemoveUntil(
                   controller: _pageController,
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
-                    SingleChildScrollView(
-                      child: buildStepOne(),
-                    ),
-                    SingleChildScrollView(
-                      child: buildStepTwo(),
-                    ),
-                    SingleChildScrollView(
-                      child: buildStepThree(),
-                    ),
+                    SingleChildScrollView(child: buildStepOne()),
+                    SingleChildScrollView(child: buildStepTwo()),
                   ],
                 ),
               ),
@@ -508,30 +432,25 @@ Navigator.pushAndRemoveUntil(
                       child: OutlinedButton(
                         onPressed: isLoading ? null : previousStep,
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 16,
-                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
                         child: const Text('BACK'),
                       ),
                     ),
 
-                  if (currentStep > 0)
-                    const SizedBox(width: 12),
+                  if (currentStep > 0) const SizedBox(width: 12),
 
                   Expanded(
                     child: ElevatedButton(
                       onPressed: isLoading
                           ? null
-                          : currentStep == 2
-                              ? submitSignup
-                              : nextStep,
+                          : currentStep == 1
+                          ? submitSignup
+                          : nextStep,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.green.shade700,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 16,
-                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
                       ),
                       child: isLoading
                           ? const SizedBox(
@@ -542,11 +461,7 @@ Navigator.pushAndRemoveUntil(
                                 strokeWidth: 2,
                               ),
                             )
-                          : Text(
-                              currentStep == 2
-                                  ? 'SIGN UP'
-                                  : 'NEXT',
-                            ),
+                          : Text(currentStep == 1 ? 'SIGN UP' : 'NEXT'),
                     ),
                   ),
                 ],

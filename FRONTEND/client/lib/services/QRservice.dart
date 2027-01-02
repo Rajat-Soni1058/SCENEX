@@ -10,6 +10,9 @@ class Qrservice {
 
     final payload = utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
     final decodedPayload = jsonDecode(payload);
+    if (decodedPayload is! Map<String, dynamic>) {
+      throw const FormatException('Invalid JWT payload');
+    }
     final uid = decodedPayload['id'];
 
     if(uid == null){

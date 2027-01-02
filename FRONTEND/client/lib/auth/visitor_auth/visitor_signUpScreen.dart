@@ -5,7 +5,12 @@ import 'package:client/services/vistitor_auth_service.dart';
 import 'package:flutter/material.dart';
 
 class VisitorSignupScreen extends StatefulWidget {
-  const VisitorSignupScreen({super.key});
+  final bool consentAccepted;
+
+  const VisitorSignupScreen({
+    super.key,
+    required this.consentAccepted,
+  });
 
   @override
   State<VisitorSignupScreen> createState() => _VisitorSignupScreenState();
@@ -62,6 +67,12 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
   }
 
   Future<void> signup() async {
+    if (!widget.consentAccepted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please review and accept the consent first')),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
 
     if (gender == null) {
@@ -232,7 +243,7 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
             ),
             const SizedBox(height: 18),
             DropdownButtonFormField<String>(
-              value: gender,
+              initialValue: gender,
               decoration: const InputDecoration(
                 labelText: 'Gender',
                 prefixIcon: Icon(Icons.person_outline),
@@ -296,7 +307,7 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
             const SizedBox(height: 18),
             buildField(
               controller: purposeController,
-              label: 'Purpose of Visit',
+              label: 'Usual Purpose of Visit',
               icon: Icons.info_outline,
               maxLines: 3,
             ),
@@ -314,8 +325,11 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text(
-            'Create Account',
-            style: TextStyle(fontWeight: FontWeight.w700),
+            'SCENEX',
+            style: TextStyle(
+              fontWeight: FontWeight.w500,
+              letterSpacing: 4,
+            ),
           ),
         ),
         body: SafeArea(
@@ -325,8 +339,8 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
               padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
               children: [
                 VisitorUi.sectionTitle(
-                  'Join Identify Visitor',
-                  'Register as a permanent visitor',
+                  'Join SCENEX',
+                  ""
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -380,7 +394,9 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
                     if (currentStep > 0) const SizedBox(width: 12),
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: isLoading ? null : nextStep,
+                        onPressed: isLoading || !widget.consentAccepted
+                            ? null
+                            : nextStep,
                         style: VisitorUi.primaryButton(),
                         child: isLoading
                             ? const SizedBox(
@@ -399,7 +415,7 @@ class _VisitorSignupScreenState extends State<VisitorSignupScreen> {
                 const SizedBox(height: 12),
                 if (currentStep == 0)
                   TextButton(
-                    onPressed: isLoading
+                    onPressed: isLoading || !widget.consentAccepted
                         ? null
                         : () {
                             Navigator.pushReplacement(

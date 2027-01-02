@@ -5,13 +5,36 @@ import 'package:client/features/guard/home/guardHome.dart';
 import 'package:client/features/visitor/home/homeScreen.dart';
 import 'package:client/services/common_auth_service.dart';
 
-class CommonAuthGate extends StatelessWidget {
+class CommonAuthGate extends StatefulWidget {
   const CommonAuthGate({super.key});
+
+  @override
+  State<CommonAuthGate> createState() => _CommonAuthGateState();
+}
+
+class _CommonAuthGateState extends State<CommonAuthGate> {
+  late Future<String?> _roleFuture;
+  late Future<String?> _visitorTokenFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSession();
+  }
+
+  void _loadSession() {
+    _roleFuture = CommonAuthService.getActiveRole();
+    _visitorTokenFuture = AuthService.getToken();
+  }
+
+  void _retry() {
+    setState(_loadSession);
+  }
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<String?>(
-      future: CommonAuthService.getActiveRole(),
+      future: _roleFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
@@ -20,11 +43,7 @@ class CommonAuthGate extends StatelessWidget {
         }
 
         if (snapshot.hasError) {
-          return const Scaffold(
-            body: Center(
-              child: Text('Unable to check login status'),
-            ),
-          );
+          return Scaffold(body: _SessionError(onRetry: _retry));
         }
 
         if (snapshot.data == 'guard') {
@@ -33,30 +52,52 @@ class CommonAuthGate extends StatelessWidget {
 
         if (snapshot.data == 'visitor') {
           return FutureBuilder<String?>(
-            future: AuthService.getToken(),
+            future: _visitorTokenFuture,
             builder: (context, tokenSnapshot) {
-              if (tokenSnapshot.connectionState ==
-                  ConnectionState.waiting) {
+              if (tokenSnapshot.connectionState == ConnectionState.waiting) {
                 return const Scaffold(
                   body: Center(child: CircularProgressIndicator()),
                 );
               }
 
-              if (tokenSnapshot.hasError ||
-                  tokenSnapshot.data == null ||
-                  tokenSnapshot.data!.isEmpty) {
+              if (tokenSnapshot.hasError) {
+                return Scaffold(body: _SessionError(onRetry: _retry));
+              }
+
+              if (tokenSnapshot.data == null || tokenSnapshot.data!.isEmpty) {
                 return const RoleSelectionScreen();
               }
 
-              return VisitorHomescreen(
-                token: tokenSnapshot.data!,
-              );
+              return VisitorHomescreen(token: tokenSnapshot.data!);
             },
           );
         }
 
         return const RoleSelectionScreen();
       },
+    );
+  }
+}
+
+class _SessionError extends StatelessWidget {
+  final VoidCallback onRetry;
+
+  const _SessionError({required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Unable to check login status.'),
+            const SizedBox(height: 12),
+            ElevatedButton(onPressed: onRetry, child: const Text('Try again')),
+          ],
+        ),
+      ),
     );
   }
 }

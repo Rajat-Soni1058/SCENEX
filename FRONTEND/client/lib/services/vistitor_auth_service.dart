@@ -1,14 +1,10 @@
 import 'dart:convert';
 
 import 'package:client/services/common_auth_service.dart';
-import 'package:flutter/material.dart';
+import 'package:client/services/api_client.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
 class AuthService {
-  // static const String baseUrl = 'http://localhost:5000';
-  static const String baseUrl = 'http://10.0.2.2:5000';
-
   static const storage = FlutterSecureStorage();
 
   //LOGIN
@@ -16,23 +12,22 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/permanent_visitor/signin'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
+    final data = await ApiClient.post(
+      '/permanent_visitor/signin',
+      body: {'email': email, 'password': password},
     );
-
-    final data = jsonDecode(response.body);
-    if (response.statusCode != 200) {
-      throw Exception(data['error'] ?? 'Login failed');
+    final token = data['token'];
+    final visitor = data['visitor'];
+    if (token is! String || token.isEmpty || visitor is! Map) {
+      throw const ApiException('The server returned incomplete login data.');
     }
 
-    await storage.write(key: 'token', value: data['token']);
+    await storage.write(key: 'token', value: token);
     await storage.write(
       key: 'visitorName',
-      value: data['visitor']['name'] ?? 'Visitor',
+      value: visitor['name']?.toString() ?? 'Visitor',
     );
-    await saveProfile(Map<String, dynamic>.from(data['visitor']));
+    await saveProfile(Map<String, dynamic>.from(visitor));
     await CommonAuthService.setVisitorSession();
 
     return data;
@@ -50,10 +45,9 @@ class AuthService {
     required String purpose,
     required String address,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/permanent_visitor/signup'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
+    final data = await ApiClient.post(
+      '/permanent_visitor/signup',
+      body: {
         'name': name,
         'email': email,
         'password': password,
@@ -63,23 +57,20 @@ class AuthService {
         'phoneNumber': phoneNumber,
         'purpose': purpose,
         'address': address,
-      }),
+      },
     );
-    final data = jsonDecode(response.body);
-   if (response.statusCode != 201) {
-  throw Exception(
-    data['error'] ??
-        data['message'] ??
-        'Signup failed',
-  );
-}
+    final token = data['token'];
+    final visitor = data['visitor'];
+    if (token is! String || token.isEmpty || visitor is! Map) {
+      throw const ApiException('The server returned incomplete signup data.');
+    }
 
-    await storage.write(key: 'token', value: data['token']);
+    await storage.write(key: 'token', value: token);
     await storage.write(
       key: 'visitorName',
-      value: data['visitor']['name'] ?? 'Visitor',
+      value: visitor['name']?.toString() ?? 'Visitor',
     );
-    await saveProfile(Map<String, dynamic>.from(data['visitor']));
+    await saveProfile(Map<String, dynamic>.from(visitor));
     await CommonAuthService.setVisitorSession();
     return data;
   }
@@ -94,16 +85,23 @@ class AuthService {
   }
 
   //FETCH THE PROFILE from local storage
-  static Future<Map<String, dynamic>?> getProile() async {
+  static Future<Map<String, dynamic>?> getProfile() async {
     final data = await storage.read(key: 'visitorProfile');
     if (data == null) return null;
-    return Map<String, dynamic>.from(jsonDecode(data));
+    try {
+      return Map<String, dynamic>.from(
+        (jsonDecode(data) as Map).cast<String, dynamic>(),
+      );
+    } on FormatException {
+      throw const ApiException('Saved visitor profile is invalid.');
+    } on TypeError {
+      throw const ApiException('Saved visitor profile is invalid.');
+    }
   }
 
-static Future<String?> getToken() async {
-  return await storage.read(key: 'token');
-}
-
+  static Future<String?> getToken() async {
+    return await storage.read(key: 'token');
+  }
 
   //CLEAR THE DATA from local storage
   static Future<void> clearAll() async {
@@ -116,7 +114,6 @@ static Future<String?> getToken() async {
     required String name,
     required String email,
     required String phoneNumber,
-    required String identityNumber,
     required int age,
     required String gender,
     required String purpose,
@@ -124,47 +121,31 @@ static Future<String?> getToken() async {
     final token = await storage.read(key: 'token');
 
     if (token == null || token.isEmpty) {
-      throw Exception('Please login again');
+      throw const ApiException('Please login again.');
     }
 
-    final response = await http.put(
-      Uri.parse('$baseUrl/permanent_visitor/updateinfo'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({
+    final data = await ApiClient.put(
+      '/permanent_visitor/updateinfo',
+      token: token,
+      body: {
         'name': name,
         'email': email,
         'address': address,
         'phoneNumber': phoneNumber,
-        'identityNumber': identityNumber,
         'age': age,
         'gender': gender,
         'purpose': purpose,
-      }),
+      },
     );
-
-    final data = jsonDecode(response.body);
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        data['message'] ?? data['error'] ?? 'Failed to update profile',
-      );
-    }
 
     final visitor = data['visitor'];
 
-    if (visitor != null) {
+    if (visitor is Map) {
       final updatedVisitor = Map<String, dynamic>.from(visitor);
       await saveProfile(updatedVisitor);
-      //
-      debugPrint('Update status: ${response.statusCode}');
-      debugPrint('Update response: ${response.body}');
-      //
       return updatedVisitor;
     }
-    throw Exception('Updated profile data was not returned');
+    throw const ApiException('Updated profile data was not returned.');
   }
 
   //DELETE ACCOUNT
@@ -172,61 +153,36 @@ static Future<String?> getToken() async {
     final token = await storage.read(key: 'token');
 
     if (token == null || token.isEmpty) {
-      throw Exception('Please login again');
+      throw const ApiException('Please login again.');
     }
 
-    final response = await http.delete(
-      Uri.parse('$baseUrl/permanent_visitor/delete'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({'password': password}),
+    await ApiClient.delete(
+      '/permanent_visitor/delete',
+      token: token,
+      body: {'password': password},
     );
-    final data = jsonDecode(response.body);
-    if (response.statusCode != 200) {
-      throw Exception(data['message'] ?? 'Failed to delete account');
-    }
 
     await storage.delete(key: 'token');
     await storage.delete(key: 'visitorProfile');
     await storage.delete(key: 'visitorName');
   }
 
-
-
   //RESET PASSWORD
 
-  
-static Future<void> resetPassword({
-  required String oldPassword,
-  required String newPassword,
-}) async {
-  final token = await storage.read(key: 'token');
+  static Future<void> resetPassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    final token = await storage.read(key: 'token');
 
-  if (token == null || token.isEmpty) {
-    throw Exception('Please login again');
-  }
+    if (token == null || token.isEmpty) {
+      throw const ApiException('Please login again.');
+    }
 
-  final response = await http.put(
-    Uri.parse('$baseUrl/permanent_visitor/updateinfo'),
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer $token',
-    },
-    body: jsonEncode({
-      'oldPassword': oldPassword,
-      'newPassword': newPassword,
-    }),
-  );
-
-  final data = jsonDecode(response.body);
-
-  if (response.statusCode != 200) {
-    throw Exception(
-      data['message'] ?? 'Failed to reset password',
+    await ApiClient.put(
+      '/permanent_visitor/updateinfo',
+      token: token,
+      body: {'oldPassword': oldPassword, 'newPassword': newPassword},
     );
   }
-}
-
 }

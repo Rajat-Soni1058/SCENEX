@@ -1,5 +1,5 @@
-import 'package:client/auth/visitor_auth/visitor_signUpScreen.dart';
 import 'package:client/features/visitor/home/homeScreen.dart';
+import 'package:client/features/visitor/visitor_privacy_screen.dart';
 import 'package:client/features/visitor/visitor_ui.dart';
 import 'package:client/services/vistitor_auth_service.dart';
 import 'package:flutter/material.dart';
@@ -16,25 +16,36 @@ class _VisitorLoginScreenState extends State<VisitorLoginScreen> {
   final passwordController = TextEditingController();
 
   bool isLoading = false;
+  bool obscurePassword = true;
 
   Future<void> login() async {
+    final email = emailController.text.trim();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email) ||
+        passwordController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid email and password')),
+      );
+      return;
+    }
+
     setState(() => isLoading = true);
 
     try {
       final result = await AuthService.login(
-        email: emailController.text.trim(),
+        email: email,
         password: passwordController.text,
       );
 
       if (!mounted) return;
 
-      final visitor = result['visitor'];
+      final token = result['token'];
+      if (token is! String || token.isEmpty) {
+        throw Exception('The server returned an invalid login response.');
+      }
 
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
-          builder: (_) => VisitorHomescreen(token: result['token']),
-        ),
+        MaterialPageRoute(builder: (_) => VisitorHomescreen(token: token)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -80,6 +91,18 @@ class _VisitorLoginScreenState extends State<VisitorLoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 28),
+                const Center(
+                  child: Text(
+                    'SCENEX',
+                    style: TextStyle(
+                      color: VisitorUi.darkGreen,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 6,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
                 VisitorUi.roundedCard(
                   padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
                   child: Column(
@@ -87,7 +110,7 @@ class _VisitorLoginScreenState extends State<VisitorLoginScreen> {
                     children: [
                       VisitorUi.sectionTitle(
                         'Welcome back',
-                        'Sign in to access your visitor QR',
+                          'Sign in to access your SCENEX visitor QR',
                       ),
                       const SizedBox(height: 28),
                       TextField(
@@ -101,10 +124,20 @@ class _VisitorLoginScreenState extends State<VisitorLoginScreen> {
                       const SizedBox(height: 16),
                       TextField(
                         controller: passwordController,
-                        obscureText: true,
-                        decoration: const InputDecoration(
+                        obscureText: obscurePassword,
+                        decoration: InputDecoration(
                           labelText: 'Password',
                           prefixIcon: Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => obscurePassword = !obscurePassword,
+                            ),
+                            icon: Icon(
+                              obscurePassword
+                                  ? Icons.visibility_off
+                                  : Icons.visibility,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 24),
@@ -122,7 +155,7 @@ class _VisitorLoginScreenState extends State<VisitorLoginScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => const VisitorSignupScreen(),
+                        builder: (_) => const VisitorConsentScreen(),
                       ),
                     );
                   },

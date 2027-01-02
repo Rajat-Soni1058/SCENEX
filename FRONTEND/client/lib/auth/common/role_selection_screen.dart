@@ -11,29 +11,27 @@ class RoleSelectionScreen extends StatelessWidget {
       backgroundColor: const Color(0xFFF1F8F5),
       body: SafeArea(
         child: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.security,
-                  size: 75,
-                  color: Colors.green,
+                Image.asset(
+                  'assets/scenex_role_selection.png',
+                  width: 150,
+                  height: 150,
+                  fit: BoxFit.contain,
                 ),
                 const SizedBox(height: 20),
 
                 const Text(
                   'Welcome',
-                  style: TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
 
                 const Text(
-                  'Continue as a Guard or Visitor',
+                  'Choose your role to continue',
                   style: TextStyle(color: Colors.grey),
                 ),
                 const SizedBox(height: 40),
@@ -41,7 +39,7 @@ class RoleSelectionScreen extends StatelessWidget {
                 _roleCard(
                   context,
                   title: 'Security Guard',
-                  subtitle: 'Login or register as a security guard',
+                  subtitle: 'Manage entries and exits',
                   icon: Icons.shield_outlined,
                   onTap: () {
                     Navigator.push(
@@ -58,7 +56,7 @@ class RoleSelectionScreen extends StatelessWidget {
                 _roleCard(
                   context,
                   title: 'Visitor',
-                  subtitle: 'Login or register as a visitor',
+                  subtitle: 'Show your QR code at the gate',
                   icon: Icons.person_outline,
                   onTap: () {
                     Navigator.push(
@@ -111,10 +109,7 @@ class RoleSelectionScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 5),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(color: Colors.grey),
-                  ),
+                  Text(subtitle, style: const TextStyle(color: Colors.grey)),
                 ],
               ),
             ),
