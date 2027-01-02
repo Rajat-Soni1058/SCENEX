@@ -155,9 +155,9 @@ class _GuardhomeScreenState extends State<GuardhomeScreen> {
   }
 
   Future<void> _refreshOnPull() async {
-    late final Map<String, dynamic> refreshedProfile;
+    Map<String, dynamic>? profile;
     try {
-      refreshedProfile = await GuardAuthService.refreshProfile();
+      profile = await GuardAuthService.getProfile();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -165,13 +165,24 @@ class _GuardhomeScreenState extends State<GuardhomeScreen> {
       ).showSnackBar(SnackBar(content: Text(error.toString())));
       return;
     }
-    if (!mounted) return;
-    setState(() {
-      _profileFuture = Future.value(refreshedProfile);
-    });
 
-    final profileCode =
-        refreshedProfile['organizationCode']?.toString().trim() ?? '';
+    final employeeId = profile?['employeeId']?.toString().trim() ?? '';
+    if (employeeId.isEmpty) {
+      try {
+        profile = await GuardAuthService.refreshProfile();
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _profileFuture = Future.value(profile));
+    }
+    if (!mounted) return;
+
+    final profileCode = profile?['organizationCode']?.toString().trim() ?? '';
     final activeCode = profileCode.isNotEmpty ? profileCode : _organizationCode;
     if (activeCode.isNotEmpty) {
       try {
@@ -219,8 +230,7 @@ class _GuardhomeScreenState extends State<GuardhomeScreen> {
           cacheError = error.toString();
         }
         if (!mounted) return;
-        final approvedProfile =
-            await GuardAuthService.getProfile() ?? refreshedProfile;
+        final approvedProfile = await GuardAuthService.getProfile() ?? profile!;
         setState(() {
           _organizationCode = code;
           _profileFuture = Future.value(approvedProfile);

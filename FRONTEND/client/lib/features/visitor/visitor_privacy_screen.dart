@@ -1,6 +1,8 @@
 import 'package:client/auth/visitor_auth/visitor_signUpScreen.dart';
 import 'package:client/features/visitor/visitor_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class VisitorPrivacyScreen extends StatelessWidget {
   const VisitorPrivacyScreen({super.key});
@@ -70,20 +72,38 @@ class VisitorPrivacyScreen extends StatelessWidget {
                           'To report an issue, raise a privacy concern or share feedback, email us from the Gmail address registered with your SCENEX account. Please do not include Aadhaar numbers or copies of ID documents.',
                       bottomSpacing: 12,
                     ),
-                    const Row(
-                      children: [
-                        Icon(Icons.mail_outline, color: Color(0xFF3195D3)),
-                        SizedBox(width: 10),
-                        Flexible(
-                          child: SelectableText(
-                            'scenex.support@gmail.com',
-                            style: TextStyle(
-                              color: Color(0xFF3195D3),
-                              fontWeight: FontWeight.w700,
-                            ),
+                    Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => _openSupportEmail(context),
+                        borderRadius: BorderRadius.circular(10),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.mail_outline,
+                                color: Color(0xFF3195D3),
+                              ),
+                              SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'scenex.support@gmail.com',
+                                  style: TextStyle(
+                                    color: Color(0xFF3195D3),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.open_in_new,
+                                size: 18,
+                                color: Color(0xFF3195D3),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -94,6 +114,33 @@ class VisitorPrivacyScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _openSupportEmail(BuildContext context) async {
+  final emailUri = Uri(
+    scheme: 'mailto',
+    path: 'scenex.support@gmail.com',
+    queryParameters: {'subject': 'SCENEX Support Request'},
+  );
+
+  try {
+    final opened = await launchUrl(
+      emailUri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) _showNoMailAppMessage(context);
+  } on PlatformException {
+    _showNoMailAppMessage(context);
+  }
+}
+
+void _showNoMailAppMessage(BuildContext context) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('No suitable email app was found on this device.'),
+    ),
+  );
 }
 
 class VisitorConsentScreen extends StatefulWidget {
